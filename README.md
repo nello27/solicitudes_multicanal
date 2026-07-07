@@ -2,6 +2,8 @@
 
 Pipeline en Python que captura automáticamente las solicitudes recibidas por **Email, WhatsApp y Microsoft Teams**, las clasifica por categoría y prioridad, las centraliza en una base de datos maestra sin duplicados, y las expone en un dashboard web con filtros, exportación y actualización en tiempo real.
 
+🌐 **Demo en producción**: [solicitudesmulticanal-production.up.railway.app](https://solicitudesmulticanal-production.up.railway.app/) (desplegado en Railway, captura Email y WhatsApp en vivo 24/7)
+
 ## Tabla de contenido
 
 - [Arquitectura](#arquitectura)
@@ -15,6 +17,7 @@ Pipeline en Python que captura automáticamente las solicitudes recibidas por **
 - [Base de datos](#base-de-datos)
 - [Dashboard](#dashboard)
 - [Integración con WhatsApp (Twilio Sandbox)](#integración-con-whatsapp-twilio-sandbox)
+- [Despliegue en Railway](#despliegue-en-railway)
 - [Solución de problemas](#solución-de-problemas)
 - [Estado del proyecto y pendientes](#estado-del-proyecto-y-pendientes)
 
@@ -74,8 +77,9 @@ multicanal_pipeline/
 │   ├── app.py                   # Servidor Flask: panel web + webhooks + hilos en segundo plano
 │   └── templates/
 │       └── index.html           # Interfaz del dashboard (Bootstrap + Chart.js)
-└── docs/
-    └── Guia_Demo_Sistema_Multicanal.docx   # Guía paso a paso para levantar una demo
+├── docs/
+│   └── Guia_Demo_Sistema_Multicanal.docx   # Guía paso a paso para levantar una demo
+└── Procfile                     # Comando de arranque para Railway (gunicorn)
 ```
 
 ## Requisitos previos
@@ -253,6 +257,42 @@ Para pruebas y demos se usa el **Sandbox de WhatsApp de Twilio** (gratuito, sin 
 
 Ver `docs/Guia_Demo_Sistema_Multicanal.docx` para el paso a paso detallado con solución de problemas.
 
+## Despliegue en Railway
+
+El proyecto está preparado para desplegarse en [Railway](https://railway.app) como servicio de larga duración (no depende de que una PC local esté encendida, ni de ngrok). La demo en producción corre así.
+
+### Cambios de código para producción
+
+- **`Procfile`**: define el comando de arranque con `gunicorn` (servidor de producción) en vez del servidor de desarrollo de Flask:
+  ```
+  web: gunicorn --chdir dashboard app:app --bind 0.0.0.0:$PORT --workers 1 --worker-class gthread --threads 4 --timeout 120
+  ```
+  Se usa `--workers 1` a propósito: los hilos de polling IMAP y reclasificación arrancan al importar `dashboard/app.py`, así que con más de un worker se duplicarían (cada worker es un proceso separado con sus propios hilos). `--threads 4` permite que ese único worker atienda varias peticiones HTTP (dashboard + webhooks) de forma concurrente.
+- **`dashboard/app.py`**: los hilos en segundo plano se inician a nivel de módulo (no dentro de `if __name__ == "__main__"`), para que también arranquen cuando gunicorn importa la app, no solo con `python app.py`. El puerto se toma de la variable de entorno `PORT` que Railway inyecta automáticamente.
+- **`db.py`**: la ruta de la base de datos es configurable vía la variable de entorno `DB_PATH`, para poder apuntarla a un Volume persistente (ver abajo).
+
+### Configuración en el panel de Railway
+
+1. **New Project → Deploy from GitHub repo** → selecciona este repositorio. Railway detecta el `Procfile` automáticamente.
+2. **Variables de entorno** (pestaña *Variables* del servicio) — las mismas que en `.env` local:
+   ```
+   GMAIL_IMAP_USER=tu_correo@gmail.com
+   GMAIL_IMAP_PASSWORD=tu_contraseña_de_aplicacion
+   INTERVALO_POLLING_SEGUNDOS=60
+   INTERVALO_RECLASIFICACION_SEGUNDOS=300
+   DB_PATH=/data/solicitudes_master.db
+   ```
+   (`PORT` la define Railway automáticamente, no hay que agregarla.)
+3. **Volumen persistente** (pestaña *Settings → Volumes*): sin esto, el sistema de archivos del contenedor se reinicia en cada despliegue y se perdería toda la base de datos.
+   - **Mount path**: `/data` — debe coincidir exactamente con la ruta usada en `DB_PATH`.
+4. **Dominio público** (*Settings → Networking → Generate Domain*): Railway asigna una URL fija tipo `https://<proyecto>-production.up.railway.app`, a diferencia de ngrok esta URL no cambia entre despliegues.
+5. Con el dominio ya generado, actualiza el webhook de WhatsApp en Twilio (**Sandbox settings → WHEN A MESSAGE COMES IN**) apuntando a:
+   ```
+   https://<tu-dominio>.up.railway.app/webhook/whatsapp
+   ```
+
+Cualquier `git push` a la rama `main` dispara un redeploy automático en Railway.
+
 ## Solución de problemas
 
 | Problema | Causa probable / solución |
@@ -266,10 +306,11 @@ Ver `docs/Guia_Demo_Sistema_Multicanal.docx` para el paso a paso detallado con s
 
 ## Estado del proyecto y pendientes
 
-**Funcionando y probado con cuentas reales:**
+**Funcionando y probado con cuentas reales, en producción (Railway):**
 - Captura de Email vía IMAP (Gmail)
 - Captura de WhatsApp vía webhook (Twilio Sandbox)
 - Clasificación por reglas, deduplicación, dashboard con filtros y exportación CSV
+- Desplegado 24/7 en [solicitudesmulticanal-production.up.railway.app](https://solicitudesmulticanal-production.up.railway.app/), con base de datos persistente en un Volume de Railway
 
 **Implementado, pendiente de prueba con credenciales reales:**
 - Webhook de Microsoft Teams (`procesar_webhook_bot`) — requiere registrar un Bot en Azure Bot Service
