@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Panel de Solicitudes Multicanal</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-dark mb-4">
+    <div class="container d-flex justify-content-between align-items-center">
+        <span class="navbar-brand mb-0 h1">Panel de Solicitudes Multicanal</span>
+        <small class="text-light" id="ultimaActualizacion"></small>
+    </div>
+</nav>
+
+<div class="container">
+    <div class="row mb-4">
+        <div class="col-md-6">
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h5 class="card-title">Solicitudes por canal</h5>
+                    <canvas id="chartCanal"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h5 class="card-title">Solicitudes por categoría</h5>
+                    <canvas id="chartCategoria"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-3">
+                <h5 class="card-title mb-0">Últimas solicitudes</h5>
+                <button id="btnDescargarCsv" class="btn btn-success btn-sm">Descargar CSV</button>
+            </div>
+
+            <div class="row g-2 mb-3">
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-0">Canal</label>
+                    <select id="filtroCanal" class="form-select form-select-sm"><option value="">Todos</option></select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-0">Categoría</label>
+                    <select id="filtroCategoria" class="form-select form-select-sm"><option value="">Todas</option></select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-0">Prioridad</label>
+                    <select id="filtroPrioridad" class="form-select form-select-sm"><option value="">Todas</option></select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-0">Estado</label>
+                    <select id="filtroEstado" class="form-select form-select-sm"><option value="">Todos</option></select>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-striped table-sm" id="tablaSolicitudes">
+                    <thead>
+                        <tr>
+                            <th>Canal</th>
+                            <th>Remitente</th>
+                            <th>Fecha</th>
+                            <th>Categoría</th>
+                            <th>Prioridad</th>
+                            <th>Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const INTERVALO_ACTUALIZACION_MS = 20000;
+let chartCanal = null;
+let chartCategoria = null;
+
+async function cargarResumen() {
+    const res = await fetch('/api/resumen');
+    const data = await res.json();
+
+    const labelsCanal = data.por_canal.map(r => r.canal);
+    const totalesCanal = data.por_canal.map(r => r.total);
+    if (!chartCanal) {
+        chartCanal = new Chart(document.getElementById('chartCanal'), {
+            type: 'doughnut',
+            data: {
+                labels: labelsCanal,
+                datasets: [{ data: totalesCanal,
+                             backgroundColor: ['#0d6efd', '#198754', '#ffc107'] }]
+            }
+        });
+    } else {
+        chartCanal.data.labels = labelsCanal;
+        chartCanal.data.datasets[0].data = totalesCanal;
+        chartCanal.update();
+    }
+
+    const labelsCategoria = data.por_categoria.map(r => r.categoria);
+    const totalesCategoria = data.por_categoria.map(r => r.total);
+    if (!chartCategoria) {
+        chartCategoria = new Chart(document.getElementById('chartCategoria'), {
+            type: 'bar',
+            data: {
+                labels: labelsCategoria,
+                datasets: [{ label: 'Solicitudes', data: totalesCategoria,
+                             backgroundColor: '#0d6efd' }]
+            },
+            options: { scales: { y: { beginAtZero: true } } }
+        });
+    } else {
+        chartCategoria.data.labels = labelsCategoria;
+        chartCategoria.data.datasets[0].data = totalesCategoria;
+        chartCategoria.update();
+    }
+}
+
+let ultimaData = [];
+const FILTROS = ['filtroCanal', 'filtroCategoria', 'filtroPrioridad', 'filtroEstado'];
+const CAMPO_POR_FILTRO = {
+    filtroCanal: 'canal', filtroCategoria: 'categoria',
+    filtroPrioridad: 'prioridad', filtroEstado: 'estado',
+};
+
+function poblarFiltro(idSelect, valores) {
+    const select = document.getElementById(idSelect);
+    const seleccionActual = select.value;
+    const opciones = ['<option value="">Todos</option>', ...valores.sort().map(v =>
+        `<option value="${v}">${v}</option>`)];
+    select.innerHTML = opciones.join('');
+    if (valores.includes(seleccionActual)) select.value = seleccionActual;
+}
+
+function aplicarFiltros(data) {
+    const activos = FILTROS.map(id => [CAMPO_POR_FILTRO[id], document.getElementById(id).value])
+        .filter(([, valor]) => valor);
+    return data.filter(s => activos.every(([campo, valor]) => s[campo] === valor));
+}
+
+function renderizarTabla() {
+    const filtrada = aplicarFiltros(ultimaData);
+    const tbody = document.querySelector('#tablaSolicitudes tbody');
+    tbody.innerHTML = filtrada.map(s => `
+        <tr>
+            <td><span class="badge bg-secondary">${s.canal}</span></td>
+            <td>${s.remitente ?? ''}</td>
+            <td>${s.fecha_recibido ?? ''}</td>
+            <td>${s.categoria ?? ''}</td>
+            <td>${s.prioridad ?? ''}</td>
+            <td>${s.estado ?? ''}</td>
+        </tr>`).join('');
+}
+
+async function cargarTabla() {
+    const res = await fetch('/api/solicitudes');
+    ultimaData = await res.json();
+
+    poblarFiltro('filtroCanal', [...new Set(ultimaData.map(s => s.canal))].filter(Boolean));
+    poblarFiltro('filtroCategoria', [...new Set(ultimaData.map(s => s.categoria))].filter(Boolean));
+    poblarFiltro('filtroPrioridad', [...new Set(ultimaData.map(s => s.prioridad))].filter(Boolean));
+    poblarFiltro('filtroEstado', [...new Set(ultimaData.map(s => s.estado))].filter(Boolean));
+
+    renderizarTabla();
+}
+
+function descargarCsv() {
+    const params = new URLSearchParams();
+    FILTROS.forEach(id => {
+        const valor = document.getElementById(id).value;
+        if (valor) params.set(CAMPO_POR_FILTRO[id], valor);
+    });
+    window.location.href = '/api/exportar_csv?' + params.toString();
+}
+
+FILTROS.forEach(id => document.getElementById(id).addEventListener('change', renderizarTabla));
+document.getElementById('btnDescargarCsv').addEventListener('click', descargarCsv);
+
+async function actualizarPanel() {
+    await Promise.all([cargarResumen(), cargarTabla()]);
+    document.getElementById('ultimaActualizacion').textContent =
+        'Actualizado: ' + new Date().toLocaleTimeString();
+}
+
+actualizarPanel();
+setInterval(actualizarPanel, INTERVALO_ACTUALIZACION_MS);
+</script>
+</body>
+</html>
