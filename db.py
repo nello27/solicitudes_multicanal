@@ -7,6 +7,7 @@ Usa SQLite para el prototipo. En producción se recomienda migrar a PostgreSQL
 (mismo esquema, cambiando el driver de conexión).
 """
 
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -14,8 +15,10 @@ from pathlib import Path
 
 # Ruta absoluta (junto a este archivo) para que main.py y dashboard/app.py
 # siempre lean/escriban la MISMA base de datos, sin importar desde qué
-# directorio de trabajo se ejecuten.
-DB_PATH = str(Path(__file__).resolve().parent / "solicitudes_master.db")
+# directorio de trabajo se ejecuten. Configurable vía DB_PATH para apuntar
+# a un Volume persistente en despliegues (ej. Railway), donde el sistema
+# de archivos del contenedor no sobrevive entre despliegues.
+DB_PATH = os.environ.get("DB_PATH") or str(Path(__file__).resolve().parent / "solicitudes_master.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS solicitudes (

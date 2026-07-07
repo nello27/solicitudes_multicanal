@@ -130,10 +130,17 @@ def webhook_teams():
     return "", 200
 
 
+# A nivel de módulo (no dentro de "if __name__") para que los hilos arranquen
+# también cuando un servidor WSGI de producción (gunicorn) importa este
+# archivo, no solo cuando se ejecuta "python app.py" directamente. Con
+# gunicorn debe usarse un único worker (--workers 1) para no duplicar estos
+# hilos en procesos separados.
+threading.Thread(target=_loop_polling_imap, daemon=True).start()
+threading.Thread(target=_loop_reclasificacion, daemon=True).start()
+
 if __name__ == "__main__":
-    threading.Thread(target=_loop_polling_imap, daemon=True).start()
-    threading.Thread(target=_loop_reclasificacion, daemon=True).start()
     # use_reloader=False: evita que Flask arranque el proceso dos veces
     # (lo que duplicaría el hilo de polling); el auto-reload de templates
     # sigue activo porque depende de debug=True, no del reloader.
-    app.run(debug=True, use_reloader=False, port=5000)
+    puerto = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", debug=True, use_reloader=False, port=puerto)
